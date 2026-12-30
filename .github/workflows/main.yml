@@ -21,6 +21,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Download official libbox
+        run: |
+          mkdir -p app/libs
+          curl -fL https://github.com/singbox-libbox/libbox-android/releases/download/1.14.12/libbox.aar -o app/libs/libbox.aar
+          echo "32afbb74594012878ae6b7cdb54cc964fb5f302de9ab73a1e1ca1c2659d3fa46  app/libs/libbox.aar" | sha256sum -c
+
       - name: Build APK
         run: gradle assembleDebug
 
