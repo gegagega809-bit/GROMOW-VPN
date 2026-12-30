@@ -1,8 +1,8 @@
-
 package com.gromow.vpn
 
 import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -30,6 +30,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
+import java.util.UUID
 
 private data class GTheme(
     val name: String,
@@ -47,10 +54,122 @@ private val gThemes = listOf(
     GTheme("White Ghoul", Color(0xFFF0F0F2), Color.White, Color(0xFFB51E32), Color(0xFF17171B))
 )
 
+private suspend fun downloadSubscription(address: String): List<VpnProfile> =
+    withContext(Dispatchers.IO) {
+        val connection = URL(address).openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 15000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", "GROMOW-VPN/1.0")
+            connection.setRequestProperty("Accept", "*/*")
+
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw Exception("Сервер вернул ошибку HTTP $code")
+            }
+
+            val response = connection.inputStream
+                .bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+                .trim()
+
+            if (response.isBlank()) {
+                throw Exception("Сервер вернул пустой ответ")
+            }
+
+            val candidates = mutableListOf<String>()
+            candidates.add(response)
+
+            // Пробуем распознать Base64-подписку.
+            val compact = response
+                .replace("\\s".toRegex(), "")
+
+            if (compact.isNotBlank()) {
+                try {
+                    val decoded = Base64.decode(
+                        compact,
+                        Base64.DEFAULT or Base64.NO_WRAP
+                    ).toString(Charsets.UTF_8)
+
+                    if (decoded.isNotBlank()) {
+                        candidates.add(decoded)
+                    }
+                } catch (_: Exception) {
+                    // Ответ может быть обычным текстом.
+                }
+
+                try {
+                    val decoded = Base64.decode(
+                        compact,
+                        Base64.URL_SAFE or Base64.NO_WRAP
+                    ).toString(Charsets.UTF_8)
+
+                    if (decoded.isNotBlank()) {
+                        candidates.add(decoded)
+                    }
+                } catch (_: Exception) {
+                    // Пробуем следующий вариант.
+                }
+            }
+
+            val result = linkedMapOf<String, VpnProfile>()
+
+            for (candidate in candidates) {
+                val lines = candidate.lines()
+
+                for (line in lines) {
+                    val value = line.trim()
+
+                    if (value.isBlank() || value.startsWith("#")) {
+                        continue
+                    }
+
+                    val scheme = value.substringBefore("://", "").lowercase()
+
+                    if (scheme !in setOf(
+                            "vless",
+                            "vmess",
+                            "trojan",
+                            "ss",
+                            "shadowsocks",
+                            "hysteria2",
+                            "hy2",
+                            "tuic",
+                            "wireguard"
+                        )
+                    ) {
+                        continue
+                    }
+
+                    val profile = ProfileParser.parse(value).getOrNull()
+
+                    if (profile != null) {
+                        result[profile.source] = profile
+                    }
+                }
+            }
+
+            if (result.isEmpty()) {
+                throw Exception(
+                    "Не удалось найти VPN-конфигурации. Возможно, сервер требует специальный формат подписки."
+                )
+            }
+
+            result.values.toList()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         val store = ProfileStore(this)
+
         setContent {
             GromowApp(store)
         }
@@ -64,13 +183,18 @@ private fun GromowApp(store: ProfileStore) {
     var themeName by remember {
         mutableStateOf(store.getString("theme", "Tokyo Ghoul"))
     }
+
     var link by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+
     var showImport by remember { mutableStateOf(false) }
     var showThemes by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val theme = gThemes.firstOrNull { it.name == themeName } ?: gThemes[0]
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -88,15 +212,19 @@ private fun GromowApp(store: ProfileStore) {
     }
 
     MaterialTheme(
-        colorScheme = if (theme.name == "White Ghoul") lightColorScheme(
-            primary = theme.accent,
-            background = theme.bg,
-            surface = theme.panel
-        ) else darkColorScheme(
-            primary = theme.accent,
-            background = theme.bg,
-            surface = theme.panel
-        )
+        colorScheme = if (theme.name == "White Ghoul") {
+            lightColorScheme(
+                primary = theme.accent,
+                background = theme.bg,
+                surface = theme.panel
+            )
+        } else {
+            darkColorScheme(
+                primary = theme.accent,
+                background = theme.bg,
+                surface = theme.panel
+            )
+        }
     ) {
         Box(
             modifier = Modifier
@@ -120,10 +248,11 @@ private fun GromowApp(store: ProfileStore) {
                             letterSpacing = 4.sp,
                             color = theme.text
                         )
+
                         Text(
-                            "暗黒  /  VPN SYSTEM",
+                            "ТЁМНАЯ СТОРОНА VPN",
                             fontSize = 10.sp,
-                            letterSpacing = 3.sp,
+                            letterSpacing = 2.sp,
                             color = theme.accent
                         )
                     }
@@ -144,7 +273,11 @@ private fun GromowApp(store: ProfileStore) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(24.dp))
                         .background(theme.panel)
-                        .border(1.dp, theme.accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                        .border(
+                            1.dp,
+                            theme.accent.copy(alpha = 0.35f),
+                            RoundedCornerShape(24.dp)
+                        )
                         .padding(22.dp)
                 ) {
                     Column(
@@ -152,10 +285,10 @@ private fun GromowApp(store: ProfileStore) {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            "PRIVATE CONNECTION",
+                            "ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ",
                             color = theme.accent,
                             fontSize = 11.sp,
-                            letterSpacing = 3.sp
+                            letterSpacing = 2.sp
                         )
 
                         Spacer(Modifier.height(18.dp))
@@ -165,7 +298,11 @@ private fun GromowApp(store: ProfileStore) {
                                 .size(116.dp)
                                 .border(2.dp, theme.accent, CircleShape)
                                 .padding(9.dp)
-                                .border(1.dp, theme.accent.copy(alpha = 0.35f), CircleShape),
+                                .border(
+                                    1.dp,
+                                    theme.accent.copy(alpha = 0.35f),
+                                    CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -179,20 +316,19 @@ private fun GromowApp(store: ProfileStore) {
                         Spacer(Modifier.height(18.dp))
 
                         Text(
-                            "DISCONNECTED",
+                            "НЕ ПОДКЛЮЧЕНО",
                             color = theme.accent,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
+                            letterSpacing = 1.sp
                         )
 
                         Spacer(Modifier.height(8.dp))
 
                         Text(
-                            "VPN ENGINE NOT CONNECTED",
+                            "VPN-ДВИЖОК ЕЩЁ НЕ ПОДКЛЮЧЁН",
                             color = theme.text.copy(alpha = 0.5f),
-                            fontSize = 10.sp,
-                            letterSpacing = 1.sp
+                            fontSize = 10.sp
                         )
 
                         Spacer(Modifier.height(18.dp))
@@ -209,9 +345,9 @@ private fun GromowApp(store: ProfileStore) {
                             )
                         ) {
                             Text(
-                                "CONNECT",
+                                "ПОДКЛЮЧИТЬСЯ",
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 3.sp
+                                letterSpacing = 2.sp
                             )
                         }
                     }
@@ -225,21 +361,26 @@ private fun GromowApp(store: ProfileStore) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "MY SERVERS",
+                            "МОИ СЕРВЕРЫ",
                             color = theme.text,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
+                            letterSpacing = 1.sp
                         )
+
                         Text(
-                            "${profiles.size} SAVED PROFILES",
+                            "Сохранено профилей: ${profiles.size}",
                             color = theme.text.copy(alpha = 0.45f),
-                            fontSize = 10.sp
+                            fontSize = 11.sp
                         )
                     }
 
                     FilledTonalButton(
-                        onClick = { showImport = true },
+                        onClick = {
+                            link = ""
+                            error = null
+                            showImport = true
+                        },
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = theme.accent,
                             contentColor = Color.White
@@ -248,7 +389,7 @@ private fun GromowApp(store: ProfileStore) {
                     ) {
                         Icon(Icons.Default.Add, null)
                         Spacer(Modifier.width(5.dp))
-                        Text("ADD")
+                        Text("ДОБАВИТЬ")
                     }
                 }
 
@@ -265,14 +406,17 @@ private fun GromowApp(store: ProfileStore) {
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("◈", fontSize = 35.sp, color = theme.accent)
+
                             Spacer(Modifier.height(8.dp))
+
                             Text(
-                                "NO SERVERS FOUND",
+                                "СЕРВЕРЫ НЕ НАЙДЕНЫ",
                                 color = theme.text,
                                 fontWeight = FontWeight.Bold
                             )
+
                             Text(
-                                "Добавь свою VPN-конфигурацию",
+                                "Добавь VPN-ссылку или подписку",
                                 color = theme.text.copy(alpha = 0.5f),
                                 fontSize = 12.sp
                             )
@@ -291,13 +435,19 @@ private fun GromowApp(store: ProfileStore) {
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(15.dp))
                                     .background(
-                                        if (isSelected) theme.accent.copy(alpha = 0.16f)
-                                        else theme.panel
+                                        if (isSelected) {
+                                            theme.accent.copy(alpha = 0.16f)
+                                        } else {
+                                            theme.panel
+                                        }
                                     )
                                     .border(
                                         1.dp,
-                                        if (isSelected) theme.accent
-                                        else theme.text.copy(alpha = 0.08f),
+                                        if (isSelected) {
+                                            theme.accent
+                                        } else {
+                                            theme.text.copy(alpha = 0.08f)
+                                        },
                                         RoundedCornerShape(15.dp)
                                     )
                                     .clickable { selected = profile.id }
@@ -322,14 +472,16 @@ private fun GromowApp(store: ProfileStore) {
                                         color = theme.text,
                                         fontWeight = FontWeight.Bold
                                     )
+
                                     Text(
                                         profile.protocol,
                                         color = theme.accent,
                                         fontSize = 11.sp
                                     )
+
                                     if (isSelected) {
                                         Text(
-                                            "SELECTED SERVER",
+                                            "ВЫБРАННЫЙ СЕРВЕР",
                                             color = theme.accent,
                                             fontSize = 9.sp
                                         )
@@ -338,9 +490,11 @@ private fun GromowApp(store: ProfileStore) {
 
                                 IconButton(onClick = {
                                     profiles = profiles.filterNot { it.id == profile.id }
+
                                     if (selected == profile.id) {
                                         selected = profiles.firstOrNull()?.id
                                     }
+
                                     store.save(profiles)
                                 }) {
                                     Icon(
@@ -357,7 +511,7 @@ private fun GromowApp(store: ProfileStore) {
                 Spacer(Modifier.height(15.dp))
 
                 Text(
-                    "GROMOW VPN  •  VERSION 1.0",
+                    "GROMOW VPN  •  ВЕРСИЯ 1.0",
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                     color = theme.text.copy(alpha = 0.35f),
                     fontSize = 10.sp,
@@ -370,10 +524,12 @@ private fun GromowApp(store: ProfileStore) {
     if (showImport) {
         AlertDialog(
             onDismissRequest = {
-                showImport = false
-                error = null
+                if (!loading) {
+                    showImport = false
+                    error = null
+                }
             },
-            title = { Text("Добавить сервер") },
+            title = { Text("Добавить VPN-сервер") },
             text = {
                 Column {
                     OutlinedTextField(
@@ -382,46 +538,109 @@ private fun GromowApp(store: ProfileStore) {
                             link = it
                             error = null
                         },
-                        label = { Text("VPN-ссылка") },
-                        placeholder = { Text("vless://...") },
-                        minLines = 3
+                        label = { Text("Ссылка или подписка") },
+                        placeholder = {
+                            Text("https://... или vless://...")
+                        },
+                        minLines = 3,
+                        enabled = !loading,
+                        modifier = Modifier.fillMaxWidth()
                     )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        "Можно вставить обычную VPN-ссылку или HTTPS-ссылку на подписку.",
+                        fontSize = 11.sp
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    if (loading) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.dp
+                            )
+
+                            Spacer(Modifier.width(10.dp))
+
+                            Text("Загружаю подписку...")
+                        }
+                    }
+
                     error?.let {
+                        Spacer(Modifier.height(8.dp))
+
                         Text(
                             it,
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 12.sp
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Ссылка обрабатывается локально. Не отправляй её посторонним.",
-                        fontSize = 11.sp
-                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val result = ProfileParser.parse(link.trim())
-                    result.onSuccess { profile ->
-                        profiles = profiles + profile
-                        store.save(profiles)
-                        selected = profile.id
-                        link = ""
-                        error = null
-                        showImport = false
-                    }.onFailure {
-                        error = it.message ?: "Не удалось распознать ссылку"
+                TextButton(
+                    enabled = !loading,
+                    onClick = {
+                        val value = link.trim()
+
+                        if (value.isBlank()) {
+                            error = "Сначала вставь ссылку."
+                        } else if (
+                            value.startsWith("https://", true) ||
+                            value.startsWith("http://", true)
+                        ) {
+                            loading = true
+                            error = null
+
+                            scope.launch {
+                                try {
+                                    val imported = downloadSubscription(value)
+
+                                    profiles = profiles + imported
+                                    store.save(profiles)
+                                    selected = imported.firstOrNull()?.id
+
+                                    link = ""
+                                    showImport = false
+
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Не удалось загрузить подписку."
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        } else {
+                            val result = ProfileParser.parse(value)
+
+                            result.onSuccess { profile ->
+                                profiles = profiles + profile
+                                store.save(profiles)
+                                selected = profile.id
+
+                                link = ""
+                                error = null
+                                showImport = false
+                            }.onFailure {
+                                error = it.message ?: "Не удалось распознать ссылку."
+                            }
+                        }
                     }
-                }) {
-                    Text("СОХРАНИТЬ")
+                ) {
+                    Text(if (loading) "ЗАГРУЗКА..." else "ИМПОРТИРОВАТЬ")
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    showImport = false
-                    error = null
-                }) {
+                TextButton(
+                    enabled = !loading,
+                    onClick = {
+                        showImport = false
+                        error = null
+                    }
+                ) {
                     Text("ОТМЕНА")
                 }
             }
@@ -453,8 +672,11 @@ private fun GromowApp(store: ProfileStore) {
                                     .clip(CircleShape)
                                     .background(item.accent)
                             )
+
                             Spacer(Modifier.width(12.dp))
+
                             Text(item.name, modifier = Modifier.weight(1f))
+
                             if (themeName == item.name) {
                                 Text("✓", color = item.accent)
                             }
@@ -478,15 +700,18 @@ private fun GromowApp(store: ProfileStore) {
                 Column {
                     Text("GROMOW VPN")
                     Spacer(Modifier.height(8.dp))
-                    Text("Версия интерфейса: 1.0")
+                    Text("Язык интерфейса: русский")
+                    Spacer(Modifier.height(8.dp))
+                    Text("Версия интерфейса: 1.1")
                     Spacer(Modifier.height(8.dp))
                     Text("VPN-движок пока не подключён.")
                     Spacer(Modifier.height(12.dp))
+
                     TextButton(onClick = {
                         imagePicker.launch(arrayOf("image/*"))
                         showSettings = false
                     }) {
-                        Text("ВЫБРАТЬ ИЗОБРАЖЕНИЕ")
+                        Text("ВЫБРАТЬ ФОНОВОЕ ИЗОБРАЖЕНИЕ")
                     }
                 }
             },
