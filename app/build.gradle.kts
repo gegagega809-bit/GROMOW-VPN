@@ -18,6 +18,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -42,7 +43,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
-    // VPN engine: sing-box
     implementation("com.github.singbox-libbox:libbox-android:1.14.12")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
