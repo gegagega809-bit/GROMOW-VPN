@@ -43,7 +43,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
-    implementation("com.github.singbox-libbox:libbox-android:1.14.12")
+    implementation(files("libs/libbox.aar"))
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
