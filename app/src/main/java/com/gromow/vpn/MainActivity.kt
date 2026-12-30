@@ -1,3 +1,4 @@
+
 package com.gromow.vpn
 
 import android.net.Uri
@@ -7,10 +8,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -21,26 +24,36 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.security.crypto.MasterKey
 
-private data class GTheme(val title: String, val bg: Color, val panel: Color, val accent: Color, val fg: Color)
-private val themes = listOf(
-    GTheme("Tokyo Ghoul", Color(0xFF09090C), Color(0xFF19191F), Color(0xFFE32636), Color(0xFFF4F0F0)),
-    GTheme("Cyberpunk", Color(0xFF090817), Color(0xFF1A1730), Color(0xFFB45CFF), Color(0xFFF4F0FF)),
-    GTheme("Minimal", Color(0xFF101114), Color(0xFF202226), Color(0xFFB7B7C2), Color(0xFFF5F5F5)),
-    GTheme("White Ghoul", Color(0xFFF0F0F2), Color(0xFFFFFFFF), Color(0xFFB51E32), Color(0xFF17171B))
+private data class GTheme(
+    val name: String,
+    val bg: Color,
+    val panel: Color,
+    val accent: Color,
+    val text: Color
+)
+
+private val gThemes = listOf(
+    GTheme("Tokyo Ghoul", Color(0xFF080809), Color(0xFF171719), Color(0xFFE50925), Color.White),
+    GTheme("Blood Moon", Color(0xFF160707), Color(0xFF281010), Color(0xFFFF3030), Color.White),
+    GTheme("Cyberpunk", Color(0xFF090817), Color(0xFF19152B), Color(0xFFB45CFF), Color.White),
+    GTheme("Minimal", Color(0xFF101114), Color(0xFF202226), Color(0xFFB7B7C2), Color.White),
+    GTheme("White Ghoul", Color(0xFFF0F0F2), Color.White, Color(0xFFB51E32), Color(0xFF17171B))
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = ProfileStore(this)
-        setContent { GromowApp(store) }
+        setContent {
+            GromowApp(store)
+        }
     }
 }
 
@@ -48,146 +61,440 @@ class MainActivity : ComponentActivity() {
 private fun GromowApp(store: ProfileStore) {
     var profiles by remember { mutableStateOf(store.load()) }
     var selected by remember { mutableStateOf(profiles.firstOrNull()?.id) }
-    var themeName by remember { mutableStateOf(store.getString("theme", "Tokyo Ghoul")) }
-    var backgroundUri by remember { mutableStateOf(store.getString("background", "")) }
-    var showImport by remember { mutableStateOf(false) }
-    var showThemes by remember { mutableStateOf(false) }
+    var themeName by remember {
+        mutableStateOf(store.getString("theme", "Tokyo Ghoul"))
+    }
     var link by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var status by remember { mutableStateOf("Движок не подключён") }
+    var showImport by remember { mutableStateOf(false) }
+    var showThemes by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+
     val context = LocalContext.current
-    val theme = themes.firstOrNull { it.title == themeName } ?: themes[0]
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    val theme = gThemes.firstOrNull { it.name == themeName } ?: gThemes[0]
+
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
         if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            backgroundUri = uri.toString()
-            store.putString("background", backgroundUri)
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            store.putString("background", uri.toString())
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        background = theme.bg, surface = theme.panel, primary = theme.accent,
-        onBackground = theme.fg, onSurface = theme.fg, onPrimary = Color.White
-    )) {
-        Surface(Modifier.fillMaxSize(), color = theme.bg) {
-            Column(Modifier.fillMaxSize().padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("GROMOW", fontSize = 29.sp, fontWeight = FontWeight.Black, color = theme.fg, letterSpacing = 3.sp)
-                        Text("V P N  /  ANDROID CLIENT", fontSize = 10.sp, color = theme.accent, letterSpacing = 2.sp)
+    MaterialTheme(
+        colorScheme = if (theme.name == "White Ghoul") lightColorScheme(
+            primary = theme.accent,
+            background = theme.bg,
+            surface = theme.panel
+        ) else darkColorScheme(
+            primary = theme.accent,
+            background = theme.bg,
+            surface = theme.panel
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(theme.bg)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "GROMOW",
+                            fontSize = 31.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 4.sp,
+                            color = theme.text
+                        )
+                        Text(
+                            "暗黒  /  VPN SYSTEM",
+                            fontSize = 10.sp,
+                            letterSpacing = 3.sp,
+                            color = theme.accent
+                        )
                     }
-                    IconButton(onClick = { showThemes = true }) { Icon(Icons.Default.Palette, "Темы", tint = theme.accent) }
-                    IconButton(onClick = { imagePicker.launch(arrayOf("image/*")) }) { Icon(Icons.Default.Settings, "Фон", tint = theme.fg) }
+
+                    IconButton(onClick = { showThemes = true }) {
+                        Icon(Icons.Default.Palette, "Темы", tint = theme.accent)
+                    }
+
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Default.Settings, "Настройки", tint = theme.text)
+                    }
                 }
-                Spacer(Modifier.height(28.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = theme.panel), shape = RoundedCornerShape(22.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("ТЕКУЩЕЕ ПОДКЛЮЧЕНИЕ", color = theme.accent, fontSize = 11.sp, letterSpacing = 1.5.sp)
-                        Spacer(Modifier.height(12.dp))
-                        Text(profiles.firstOrNull { it.id == selected }?.name ?: "Сервер не выбран",
-                            color = theme.fg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+                Spacer(Modifier.height(25.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(theme.panel)
+                        .border(1.dp, theme.accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                        .padding(22.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            "PRIVATE CONNECTION",
+                            color = theme.accent,
+                            fontSize = 11.sp,
+                            letterSpacing = 3.sp
+                        )
+
                         Spacer(Modifier.height(18.dp))
-                        Button(onClick = { status = "Подключение станет доступно после интеграции libbox" },
-                            enabled = false,
-                            modifier = Modifier.fillMaxWidth().height(54.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent)) {
-                            Text("ПОДКЛЮЧИТЬСЯ", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+
+                        Box(
+                            modifier = Modifier
+                                .size(116.dp)
+                                .border(2.dp, theme.accent, CircleShape)
+                                .padding(9.dp)
+                                .border(1.dp, theme.accent.copy(alpha = 0.35f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "G",
+                                color = theme.accent,
+                                fontSize = 65.sp,
+                                fontWeight = FontWeight.Black
+                            )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(status, color = theme.accent, fontSize = 12.sp)
+
+                        Spacer(Modifier.height(18.dp))
+
+                        Text(
+                            "DISCONNECTED",
+                            color = theme.accent,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            "VPN ENGINE NOT CONNECTED",
+                            color = theme.text.copy(alpha = 0.5f),
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp
+                        )
+
+                        Spacer(Modifier.height(18.dp))
+
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = theme.accent.copy(alpha = 0.35f)
+                            )
+                        ) {
+                            Text(
+                                "CONNECT",
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 3.sp
+                            )
+                        }
                     }
                 }
-                Spacer(Modifier.height(24.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("МОИ СЕРВЕРЫ", modifier = Modifier.weight(1f), color = theme.fg, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    FilledTonalButton(onClick = { showImport = true }) {
-                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(5.dp)); Text("Добавить")
+
+                Spacer(Modifier.height(25.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "MY SERVERS",
+                            color = theme.text,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp
+                        )
+                        Text(
+                            "${profiles.size} SAVED PROFILES",
+                            color = theme.text.copy(alpha = 0.45f),
+                            fontSize = 10.sp
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = { showImport = true },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = theme.accent,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Add, null)
+                        Spacer(Modifier.width(5.dp))
+                        Text("ADD")
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+
+                Spacer(Modifier.height(13.dp))
+
                 if (profiles.isEmpty()) {
-                    Text("Добавь VLESS / VMess / Trojan или другую поддерживаемую ссылку.", color = theme.fg.copy(alpha = .65f), fontSize = 13.sp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(theme.panel)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("◈", fontSize = 35.sp, color = theme.accent)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "NO SERVERS FOUND",
+                                color = theme.text,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Добавь свою VPN-конфигурацию",
+                                color = theme.text.copy(alpha = 0.5f),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                 } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         items(profiles, key = { it.id }) { profile ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth().clickable { selected = profile.id },
-                                colors = CardDefaults.cardColors(containerColor = if (selected == profile.id) theme.accent.copy(alpha = .18f) else theme.panel)
+                            val isSelected = selected == profile.id
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(
+                                        if (isSelected) theme.accent.copy(alpha = 0.16f)
+                                        else theme.panel
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) theme.accent
+                                        else theme.text.copy(alpha = 0.08f),
+                                        RoundedCornerShape(15.dp)
+                                    )
+                                    .clickable { selected = profile.id }
+                                    .padding(15.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(profile.name, color = theme.fg, fontWeight = FontWeight.SemiBold)
-                                        Text(profile.protocol, color = theme.accent, fontSize = 11.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(theme.accent.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("◈", color = theme.accent, fontSize = 22.sp)
+                                }
+
+                                Spacer(Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        profile.name,
+                                        color = theme.text,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        profile.protocol,
+                                        color = theme.accent,
+                                        fontSize = 11.sp
+                                    )
+                                    if (isSelected) {
+                                        Text(
+                                            "SELECTED SERVER",
+                                            color = theme.accent,
+                                            fontSize = 9.sp
+                                        )
                                     }
-                                    RadioButton(selected == profile.id, onClick = { selected = profile.id })
-                                    IconButton(onClick = {
-                                        profiles = profiles.filterNot { it.id == profile.id }
-                                        if (selected == profile.id) selected = profiles.firstOrNull()?.id
-                                        store.save(profiles)
-                                    }) { Icon(Icons.Default.Delete, null, tint = theme.fg.copy(alpha = .7f)) }
+                                }
+
+                                IconButton(onClick = {
+                                    profiles = profiles.filterNot { it.id == profile.id }
+                                    if (selected == profile.id) {
+                                        selected = profiles.firstOrNull()?.id
+                                    }
+                                    store.save(profiles)
+                                }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        "Удалить",
+                                        tint = theme.text.copy(alpha = 0.6f)
+                                    )
                                 }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Text("GROMOW VPN • BUILD 0.1.0", modifier = Modifier.align(Alignment.CenterHorizontally),
-                    color = theme.fg.copy(alpha = .4f), fontSize = 10.sp, letterSpacing = 1.sp)
+
+                Spacer(Modifier.height(15.dp))
+
+                Text(
+                    "GROMOW VPN  •  VERSION 1.0",
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    color = theme.text.copy(alpha = 0.35f),
+                    fontSize = 10.sp,
+                    letterSpacing = 2.sp
+                )
             }
         }
     }
 
     if (showImport) {
         AlertDialog(
-            onDismissRequest = { showImport = false; error = null },
-            title = { Text("Добавить конфигурацию") },
+            onDismissRequest = {
+                showImport = false
+                error = null
+            },
+            title = { Text("Добавить сервер") },
             text = {
                 Column {
-                    OutlinedTextField(value = link, onValueChange = { link = it; error = null },
-                        label = { Text("VPN-ссылка или URI") }, minLines = 3)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-                    Text("Вставь ссылку, которую выдал VPN-провайдер. Не отправляй её посторонним.",
-                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+                    OutlinedTextField(
+                        value = link,
+                        onValueChange = {
+                            link = it
+                            error = null
+                        },
+                        label = { Text("VPN-ссылка") },
+                        placeholder = { Text("vless://...") },
+                        minLines = 3
+                    )
+                    error?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Ссылка обрабатывается локально. Не отправляй её посторонним.",
+                        fontSize = 11.sp
+                    )
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val result = ProfileParser.parse(link)
+                    val result = ProfileParser.parse(link.trim())
                     result.onSuccess { profile ->
                         profiles = profiles + profile
                         store.save(profiles)
                         selected = profile.id
-                        link = ""; error = null; showImport = false
-                    }.onFailure { error = it.message ?: "Не удалось распознать ссылку" }
-                }) { Text("Сохранить") }
+                        link = ""
+                        error = null
+                        showImport = false
+                    }.onFailure {
+                        error = it.message ?: "Не удалось распознать ссылку"
+                    }
+                }) {
+                    Text("СОХРАНИТЬ")
+                }
             },
-            dismissButton = { TextButton(onClick = { showImport = false; error = null }) { Text("Отмена") }
+            dismissButton = {
+                TextButton(onClick = {
+                    showImport = false
+                    error = null
+                }) {
+                    Text("ОТМЕНА")
+                }
             }
         )
     }
+
     if (showThemes) {
         AlertDialog(
             onDismissRequest = { showThemes = false },
-            title = { Text("Выбрать тему") },
+            title = { Text("ВЫБЕРИ СВОЙ СТИЛЬ") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    themes.forEach { item ->
-                        Row(Modifier.fillMaxWidth().clickable {
-                            themeName = item.title; store.putString("theme", themeName); showThemes = false
-                        }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(22.dp).background(item.accent, RoundedCornerShape(6.dp)))
+                    gThemes.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    themeName = item.name
+                                    store.putString("theme", themeName)
+                                    showThemes = false
+                                }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(25.dp)
+                                    .clip(CircleShape)
+                                    .background(item.accent)
+                            )
                             Spacer(Modifier.width(12.dp))
-                            Text(item.title, modifier = Modifier.weight(1f))
-                            if (themeName == item.title) Text("✓", color = item.accent)
+                            Text(item.name, modifier = Modifier.weight(1f))
+                            if (themeName == item.name) {
+                                Text("✓", color = item.accent)
+                            }
                         }
                     }
-                    TextButton(onClick = { imagePicker.launch(arrayOf("image/*")); showThemes = false }) {
-                        Text("Загрузить свой фон")
-                    }
-                    if (backgroundUri.isNotBlank()) Text("Собственный фон выбран", fontSize = 11.sp)
                 }
             },
-            confirmButton = { TextButton(onClick = { showThemes = false }) { Text("Готово") } }
+            confirmButton = {
+                TextButton(onClick = { showThemes = false }) {
+                    Text("ГОТОВО")
+                }
+            }
+        )
+    }
+
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            title = { Text("НАСТРОЙКИ") },
+            text = {
+                Column {
+                    Text("GROMOW VPN")
+                    Spacer(Modifier.height(8.dp))
+                    Text("Версия интерфейса: 1.0")
+                    Spacer(Modifier.height(8.dp))
+                    Text("VPN-движок пока не подключён.")
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = {
+                        imagePicker.launch(arrayOf("image/*"))
+                        showSettings = false
+                    }) {
+                        Text("ВЫБРАТЬ ИЗОБРАЖЕНИЕ")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettings = false }) {
+                    Text("ЗАКРЫТЬ")
+                }
+            }
         )
     }
 }
